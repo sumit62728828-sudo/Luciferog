@@ -6,21 +6,31 @@ const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const PORT = Number(process.env.PORT || 3000);
 const PUB = path.join(__dirname, 'public');
-const ROOT = fs.existsSync(PUB) ? PUB : __dirname;
+const ROOTS = [PUB, __dirname];
 const BLOCKED = new Set(['server.js','package.json','package-lock.json','render.yaml','readme.md']);
 const rooms = new Map();
-const mime = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.glb':'model/gltf-binary','.gltf':'model/gltf+json'};
+const mime = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.glb':'model/gltf-binary','.gltf':'model/gltf+json'};
 const server = http.createServer((req,res)=>{
-  let pathname = decodeURIComponent((req.url || '/').split('?')[0]);
+  let pathname = '/';
+  try { pathname = decodeURIComponent((req.url || '/').split('?')[0]); } catch (e) {}
   if (pathname === '/') pathname = '/index.html';
   const base = path.basename(pathname);
-  if (ROOT === __dirname && BLOCKED.has(base.toLowerCase())) { res.writeHead(404,{'content-type':'text/plain'}); return res.end('Not found'); }
-  const file = path.resolve(ROOT, '.' + pathname);
-  if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403); return res.end('Forbidden'); }
-  const serve = (f, fallback) => fs.readFile(f,(err,data)=>{
-    if(err){ if(fallback) return serve(fallback); res.writeHead(404,{'content-type':'text/plain'}); return res.end('Not found: '+pathname); }
-    res.writeHead(200,{'content-type':mime[path.extname(f)]||'application/octet-stream','cache-control':'no-cache'}); res.end(data); });
-  serve(file, pathname.startsWith('/assets/') ? path.join(ROOT, base) : null);
+  const nf = () => { res.writeHead(404,{'content-type':'text/plain'}); res.end('Not found: '+pathname); };
+  if (BLOCKED.has(base.toLowerCase()) || pathname.includes('node_modules') || pathname.includes('..')) return nf();
+  const list = [];
+  for (const r of ROOTS) {
+    const f = path.resolve(r, '.' + pathname);
+    if (f.startsWith(r + path.sep)) list.push(f);
+    if (pathname.startsWith('/assets/')) list.push(path.join(r, base));
+  }
+  const next = i => {
+    if (i >= list.length) return nf();
+    fs.readFile(list[i], (err, data) => {
+      if (err) return next(i + 1);
+      res.writeHead(200,{'content-type':mime[path.extname(list[i])]||'application/octet-stream','cache-control':'no-cache'}); res.end(data);
+    });
+  };
+  next(0);
 });
 const wss = new WebSocketServer({server, maxPayload: 16 * 1024});
 const send=(ws,obj)=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(obj));};
