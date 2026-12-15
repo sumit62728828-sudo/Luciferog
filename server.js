@@ -5,16 +5,22 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const PORT = Number(process.env.PORT || 3000);
-const ROOT = path.join(__dirname, 'public');
+const PUB = path.join(__dirname, 'public');
+const ROOT = fs.existsSync(PUB) ? PUB : __dirname;
+const BLOCKED = new Set(['server.js','package.json','package-lock.json','render.yaml','readme.md']);
 const rooms = new Map();
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.glb':'model/gltf-binary','.gltf':'model/gltf+json'};
 const server = http.createServer((req,res)=>{
   let pathname = decodeURIComponent((req.url || '/').split('?')[0]);
   if (pathname === '/') pathname = '/index.html';
+  const base = path.basename(pathname);
+  if (ROOT === __dirname && BLOCKED.has(base.toLowerCase())) { res.writeHead(404,{'content-type':'text/plain'}); return res.end('Not found'); }
   const file = path.resolve(ROOT, '.' + pathname);
   if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403); return res.end('Forbidden'); }
-  fs.readFile(file,(err,data)=>{ if(err){res.writeHead(404,{'content-type':'text/plain'});return res.end('Not found');}
-    res.writeHead(200,{'content-type':mime[path.extname(file)]||'application/octet-stream','cache-control':'no-cache'});res.end(data); });
+  const serve = (f, fallback) => fs.readFile(f,(err,data)=>{
+    if(err){ if(fallback) return serve(fallback); res.writeHead(404,{'content-type':'text/plain'}); return res.end('Not found: '+pathname); }
+    res.writeHead(200,{'content-type':mime[path.extname(f)]||'application/octet-stream','cache-control':'no-cache'}); res.end(data); });
+  serve(file, pathname.startsWith('/assets/') ? path.join(ROOT, base) : null);
 });
 const wss = new WebSocketServer({server, maxPayload: 16 * 1024});
 const send=(ws,obj)=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(obj));};
